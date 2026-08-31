@@ -40,7 +40,13 @@ async def login_student(body: StudentLoginRequest):
     except Exception as e:
         message = str(e)
         lower_message = message.lower()
-        if "0 rows" in lower_message or "no rows" in lower_message or "json object requested" in lower_message:
+        if (
+            "0 rows" in lower_message
+            or "no rows" in lower_message
+            or "json object requested" in lower_message
+            or "pgrst116" in lower_message
+            or "cannot coerce" in lower_message
+        ):
             raise HTTPException(status_code=404, detail="No account found for this email.")
         raise HTTPException(status_code=500, detail=message)
 

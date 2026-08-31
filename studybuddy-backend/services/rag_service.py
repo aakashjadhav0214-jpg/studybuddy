@@ -11,10 +11,24 @@ CHUNK_SIZE = 500
 CHUNK_OVERLAP = 50
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
-embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
-text_splitter = RecursiveCharacterTextSplitter(
-    chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP
-)
+_embeddings = None
+_text_splitter = None
+
+
+def _get_embeddings():
+    global _embeddings
+    if _embeddings is None:
+        _embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
+    return _embeddings
+
+
+def _get_text_splitter():
+    global _text_splitter
+    if _text_splitter is None:
+        _text_splitter = RecursiveCharacterTextSplitter(
+            chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP
+        )
+    return _text_splitter
 
 
 def extract_pdf_text(file_path: str) -> str:
@@ -36,7 +50,7 @@ def process_pdf(file_path: str, student_id: str) -> str:
 
     summary = text.strip()[:300]
 
-    chunks = text_splitter.create_documents([text])
+    chunks = _get_text_splitter().create_documents([text])
     if not chunks:
         return summary
 
@@ -46,11 +60,11 @@ def process_pdf(file_path: str, student_id: str) -> str:
 
     if index_path.exists():
         vectorstore = FAISS.load_local(
-            str(student_dir), embeddings, allow_dangerous_deserialization=True
+            str(student_dir), _get_embeddings(), allow_dangerous_deserialization=True
         )
         vectorstore.add_documents(chunks)
     else:
-        vectorstore = FAISS.from_documents(chunks, embeddings)
+        vectorstore = FAISS.from_documents(chunks, _get_embeddings())
 
     vectorstore.save_local(str(student_dir))
     return summary
@@ -71,7 +85,7 @@ def rebuild_student_index(student_id: str, file_paths: list[str]) -> None:
         if not text:
             continue
 
-        documents.extend(text_splitter.create_documents([text]))
+        documents.extend(_get_text_splitter().create_documents([text]))
 
     index_file = student_dir / "index.faiss"
     pickle_file = student_dir / "index.pkl"
@@ -83,7 +97,7 @@ def rebuild_student_index(student_id: str, file_paths: list[str]) -> None:
             pickle_file.unlink()
         return
 
-    vectorstore = FAISS.from_documents(documents, embeddings)
+    vectorstore = FAISS.from_documents(documents, _get_embeddings())
     vectorstore.save_local(str(student_dir))
 
 
@@ -95,6 +109,8 @@ def query_rag(question: str, student_id: str) -> str:
     if not index_path.exists():
         return ""
 
-    vectorstore = FAISS.load_local(str(student_dir), embeddings, allow_dangerous_deserialization=True)
+    vectorstore = FAISS.load_local(
+        str(student_dir), _get_embeddings(), allow_dangerous_deserialization=True
+    )
     docs = vectorstore.similarity_search(question, k=3)
     return "\n\n".join(d.page_content for d in docs)

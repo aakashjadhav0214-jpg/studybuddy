@@ -63,9 +63,13 @@ export default function VoiceOrb({ studentId, onResult, speakText }) {
 
   const handleTTS = async (text) => {
     if (!text) return
+    const trimmedText = String(text || '').trim()
+    if (!trimmedText) return
+
+    const ttsText = trimmedText.length > 1000 ? `${trimmedText.slice(0, 1000)}...` : trimmedText
     setIsSpeaking(true)
     try {
-      const audioUrl = await api.textToSpeech(text)
+      const audioUrl = await api.textToSpeech(ttsText)
       audioPlayer.current.onended = null
       audioPlayer.current.onerror = null
       audioPlayer.current.src = audioUrl
