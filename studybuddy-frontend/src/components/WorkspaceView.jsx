@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import A4Sheet from './A4Sheet'
 import LoadingSpinner from './LoadingSpinner'
 
@@ -73,6 +73,63 @@ export default function WorkspaceView({
   const [clearingTalks, setClearingTalks] = useState(false)
   const [isSearching, setIsSearching] = useState(false)
   const fileInputRef = useRef(null)
+
+  const [chatWidth, setChatWidth] = useState(() => {
+    try {
+      const saved = localStorage.getItem('studybuddy_chat_width')
+      const parsed = Number(saved)
+      return Number.isFinite(parsed) && parsed >= 260 && parsed <= 900 ? parsed : 340
+    } catch (_) {
+      return 340
+    }
+  })
+  const isDraggingRef = useRef(false)
+  const [isResizing, setIsResizing] = useState(false)
+
+  const startResizing = useCallback((e) => {
+    e.preventDefault()
+    isDraggingRef.current = true
+    setIsResizing(true)
+    document.body.style.userSelect = 'none'
+    document.body.style.cursor = 'col-resize'
+  }, [])
+
+  useEffect(() => {
+    const handleMouseMove = (e) => {
+      if (!isDraggingRef.current) return
+      // Since the chat panel is pinned to the right edge of the screen:
+      const rawWidth = window.innerWidth - e.clientX
+      const minW = 260
+      const maxW = Math.max(minW, Math.min(window.innerWidth - 320, 950))
+      const clamped = Math.max(minW, Math.min(rawWidth, maxW))
+      setChatWidth(clamped)
+    }
+
+    const handleMouseUp = () => {
+      if (isDraggingRef.current) {
+        isDraggingRef.current = false
+        setIsResizing(false)
+        document.body.style.userSelect = ''
+        document.body.style.cursor = ''
+        setChatWidth((finalWidth) => {
+          try {
+            localStorage.setItem('studybuddy_chat_width', String(finalWidth))
+          } catch (_) {}
+          return finalWidth
+        })
+      }
+    }
+
+    window.addEventListener('mousemove', handleMouseMove)
+    window.addEventListener('mouseup', handleMouseUp)
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove)
+      window.removeEventListener('mouseup', handleMouseUp)
+      document.body.style.userSelect = ''
+      document.body.style.cursor = ''
+    }
+  }, [])
+
 
   const contextDocuments = useMemo(() => {
     const selected = documents.filter((doc) => selectedSourceIds.includes(String(doc.id)))
@@ -442,11 +499,46 @@ export default function WorkspaceView({
         <A4Sheet title={activeTitle} notes={activeNotes} />
       </main>
 
-      <aside className="w-80 bg-[#0f1018] border-l border-[#1e1e2e] flex flex-col">
-        <div className="h-14 border-b border-[#1e1e2e] px-4 flex items-center justify-between">
-          <p className="text-sm font-semibold text-white">Sensei AI</p>
-          <span className="h-2 w-2 rounded-full bg-indigo-500" />
+      <aside
+        style={{ width: `${chatWidth}px` }}
+        className="relative bg-[#0f1018] border-l border-[#1e1e2e] flex flex-col shrink-0 min-w-[260px] max-w-[85vw]"
+      >
+        {/* Resize Handle on left border of chat panel */}
+        <div
+          onMouseDown={startResizing}
+          onDoubleClick={() => setChatWidth(340)}
+          title="Drag to resize chat panel (Double click to reset to 340px)"
+          className={`absolute -left-1.5 top-0 bottom-0 w-3 cursor-col-resize z-20 group flex items-center justify-center select-none ${
+            isResizing ? 'bg-indigo-500/20' : 'hover:bg-indigo-500/10'
+          }`}
+        >
+          <div
+            className={`w-[3px] h-14 rounded-full transition-colors ${
+              isResizing ? 'bg-indigo-400 shadow-[0_0_8px_rgba(99,102,241,0.8)]' : 'bg-[#2b2e46] group-hover:bg-indigo-400'
+            }`}
+          />
         </div>
+
+        <div className="h-14 border-b border-[#1e1e2e] px-4 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <p className="text-sm font-semibold text-white">Sensei AI</p>
+            <span className="text-[10px] text-gray-400 bg-[#161828] px-1.5 py-0.5 rounded border border-[#272a40] font-mono">
+              {chatWidth}px
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setChatWidth((prev) => (prev > 420 ? 340 : 540))}
+              title={chatWidth > 420 ? 'Switch to standard width' : 'Switch to expanded width'}
+              className="text-[11px] rounded-md bg-[#181a2b] hover:bg-indigo-600 text-gray-300 hover:text-white px-2 py-0.5 border border-[#2c2f46] transition-all"
+            >
+              {chatWidth > 420 ? 'Standard' : 'Expand'}
+            </button>
+            <span className="h-2 w-2 rounded-full bg-indigo-500" />
+          </div>
+        </div>
+
 
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           {chatMessages.length === 0 ? (
