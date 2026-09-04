@@ -1,5 +1,5 @@
 """StudyBuddy FastAPI REST API"""
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -14,12 +14,50 @@ def startup():
     print("All routes loaded")
 
 
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "status": "error"},
+        headers=exc.headers,
+    )
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
+    if isinstance(exc, (HTTPException, StarletteHTTPException)):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "status": "error"},
+            headers=getattr(exc, "headers", None),
+        )
+
+    msg = str(exc)
+    lowered = msg.lower()
+    if "pgrst205" in lowered or "could not find the table" in lowered:
+        if any(term in lowered for term in ["exam", "mcq", "written", "leaderboard"]):
+            detail = (
+                "Exam storage tables are not set up yet in Supabase. "
+                "Please run studybuddy-backend/supabase_patch_exam_tables.sql in Supabase SQL Editor once, then retry."
+            )
+        else:
+            detail = (
+                "Database table is not set up yet in Supabase. "
+                "Please run studybuddy-backend/supabase_schema.sql in Supabase SQL Editor once, then retry."
+            )
+        return JSONResponse(
+            status_code=503,
+            content={"detail": detail, "error": msg, "status": "error"},
+        )
+
     return JSONResponse(
         status_code=500,
-        content={"error": str(exc), "status": "error"},
+        content={"detail": str(exc), "error": str(exc), "status": "error"},
     )
+
 
 app.add_middleware(
     CORSMiddleware,
