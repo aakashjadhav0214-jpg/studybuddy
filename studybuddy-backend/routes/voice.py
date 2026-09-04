@@ -6,7 +6,7 @@ from fastapi.responses import StreamingResponse
 
 from models.schemas import TTSRequest
 from services.stt_service import transcribe_audio
-from services.tts_service import text_to_speech
+from services.tts_service import text_to_speech_async
 
 router = APIRouter()
 UPLOADS_DIR = Path("uploads")
@@ -32,10 +32,11 @@ async def speech_to_text(file: UploadFile = File(...)):
 async def text_to_speech_endpoint(body: TTSRequest):
     """Convert text to speech, return audio stream."""
     try:
-        audio_bytes = text_to_speech(body.text)
+        audio_bytes, media_type = await text_to_speech_async(body.text)
         return StreamingResponse(
             iter([audio_bytes]),
-            media_type="audio/wav",
+            media_type=media_type,
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+

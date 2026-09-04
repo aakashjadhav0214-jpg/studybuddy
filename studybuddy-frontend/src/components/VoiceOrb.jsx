@@ -61,6 +61,22 @@ export default function VoiceOrb({ studentId, onResult, speakText }) {
     setIsRecording(false)
   }
 
+  const fallbackSpeech = (text) => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel()
+        const utterance = new SpeechSynthesisUtterance(text)
+        utterance.onend = () => setIsSpeaking(false)
+        utterance.onerror = () => setIsSpeaking(false)
+        window.speechSynthesis.speak(utterance)
+        return
+      } catch (e) {
+        console.warn("Browser speech synthesis fallback failed:", e)
+      }
+    }
+    setIsSpeaking(false)
+  }
+
   const handleTTS = async (text) => {
     if (!text) return
     const trimmedText = String(text || '').trim()
@@ -73,14 +89,23 @@ export default function VoiceOrb({ studentId, onResult, speakText }) {
       audioPlayer.current.onended = null
       audioPlayer.current.onerror = null
       audioPlayer.current.src = audioUrl
-      audioPlayer.current.play()
+      const playPromise = audioPlayer.current.play()
+      if (playPromise !== undefined) {
+        playPromise.catch((playErr) => {
+          console.warn("Audio element play failed, falling back to speech synthesis:", playErr)
+          fallbackSpeech(ttsText)
+        })
+      }
       audioPlayer.current.onended = () => setIsSpeaking(false)
-      audioPlayer.current.onerror = () => setIsSpeaking(false)
+      audioPlayer.current.onerror = () => {
+        fallbackSpeech(ttsText)
+      }
     } catch (err) {
-      console.error("TTS failed", err)
-      setIsSpeaking(false)
+      console.warn("TTS API failed, falling back to speech synthesis:", err)
+      fallbackSpeech(ttsText)
     }
   }
+
 
   useEffect(() => {
     return () => {

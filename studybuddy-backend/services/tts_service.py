@@ -1,19 +1,16 @@
-"""TTS service - Groq text-to-speech using Canopy Labs Orpheus"""
-import httpx
+"""TTS service - Fast high-quality neural text-to-speech using Edge-TTS"""
+import io
+import logging
+import edge_tts
 
-from config import GROQ_API_KEY
+logger = logging.getLogger(__name__)
 
-TTS_URL = "https://api.groq.com/openai/v1/audio/speech"
-TTS_MODEL = "canopylabs/orpheus-v1-english"
-TTS_VOICE = "autumn"  # Valid voices: autumn, diana, hannah, austin, daniel, ...
+DEFAULT_VOICE = "en-US-JennyNeural"
 MAX_TTS_CHARS = 1200
 
 
-def text_to_speech(text: str) -> bytes:
-    """Convert text to speech using Groq Orpheus TTS. Returns WAV audio bytes."""
-    if not GROQ_API_KEY:
-        raise RuntimeError("GROQ_API_KEY is not set for TTS")
-
+async def text_to_speech_async(text: str, voice: str = DEFAULT_VOICE) -> tuple[bytes, str]:
+    """Convert text to speech asynchronously using Edge-TTS. Returns (audio_bytes, media_type)."""
     cleaned = (text or "").strip()
     if not cleaned:
         raise ValueError("TTS text is empty")
@@ -21,28 +18,34 @@ def text_to_speech(text: str) -> bytes:
     if len(cleaned) > MAX_TTS_CHARS:
         cleaned = cleaned[:MAX_TTS_CHARS]
 
-    headers = {
-        "Authorization": f"Bearer {GROQ_API_KEY}",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "model": TTS_MODEL,
-        "input": cleaned,
-        "voice": TTS_VOICE,
-        "response_format": "wav",
-    }
+    communicate = edge_tts.Communicate(cleaned, voice)
+    audio_stream = io.BytesIO()
+    async for chunk in communicate.stream():
+        if chunk.get("type") == "audio":
+            audio_stream.write(chunk["data"])
 
-    with httpx.Client() as client:
-        response = client.post(
-            TTS_URL,
-            json=payload,
-            headers=headers,
-            timeout=30.0,
-        )
-        try:
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            detail = response.text.strip() or "TTS request failed"
-            raise RuntimeError(detail) from exc
+    audio_bytes = audio_stream.getvalue()
+    if not audio_bytes:
+        raise RuntimeError("Edge-TTS returned no audio data")
 
-    return response.content
+    return audio_bytes, "audio/mpeg"
+
+
+def text_to_speech(text: str) -> bytes:
+    """Synchronous wrapper for text_to_speech returning audio bytes."""
+    import asyncio
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
+    if loop.is_running():
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            audio_bytes, _ = pool.submit(lambda: asyncio.run(text_to_speech_async(text))).result()
+            return audio_bytes
+    else:
+        audio_bytes, _ = loop.run_until_complete(text_to_speech_async(text))
+        return audio_bytes
+

@@ -1,12 +1,67 @@
 """LLM service - Groq Chat for notes, Q&A, greetings"""
+import logging
 from langchain_groq import ChatGroq
 
-from config import GROQ_API_KEY
+from config import GROQ_API_KEY, GROQ_CHAT_MODEL
 
-llm = ChatGroq(
-    api_key=GROQ_API_KEY,
-    model="llama-3.3-70b-versatile",
-)
+logger = logging.getLogger(__name__)
+
+
+class ResilientChatGroq:
+    """Wrapper around ChatGroq that gracefully falls back across supported models."""
+
+    def __init__(self):
+        # Priority order of available models on Groq
+        candidates = [
+            GROQ_CHAT_MODEL,
+            "openai/gpt-oss-120b",
+            "qwen/qwen3.8-27b",
+            "openai/gpt-oss-20b",
+            "qwen/qwen3.6-27b",
+            "llama-3.3-70b-versatile",
+        ]
+        # Keep non-empty unique candidates
+        seen = set()
+        self.models = [m for m in candidates if m and not (m in seen or seen.add(m))]
+        self.active_idx = 0
+        self._instances = {}
+
+    def _get_client(self, model: str):
+        if model not in self._instances:
+            self._instances[model] = ChatGroq(
+                api_key=GROQ_API_KEY,
+                model=model,
+            )
+        return self._instances[model]
+
+    def invoke(self, messages, **kwargs):
+        last_error = None
+        start_idx = self.active_idx
+        for i in range(len(self.models)):
+            idx = (start_idx + i) % len(self.models)
+            model = self.models[idx]
+            try:
+                client = self._get_client(model)
+                response = client.invoke(messages, **kwargs)
+                if self.active_idx != idx:
+                    logger.info("ResilientChatGroq: Switched active model to %s", model)
+                    self.active_idx = idx
+                return response
+            except Exception as exc:
+                err_text = str(exc).lower()
+                logger.warning("Groq model %s failed: %s", model, exc)
+                last_error = exc
+                if any(k in err_text for k in ["model_not_found", "does not exist", "terms", "access", "deprecated"]):
+                    continue
+                # Also retry for other transient model errors
+                continue
+
+        if last_error:
+            raise last_error
+
+
+llm = ResilientChatGroq()
+
 
 
 def generate_notes(text: str) -> str:
@@ -67,27 +122,34 @@ def search_and_synthesize(query: str, search_type: str) -> str:
 
 def generate_greeting(student_name: str, recent_sessions: list) -> str:
     """Generate a warm, personalized greeting for the student."""
-    has_sessions = len(recent_sessions) > 0
-    session_info = ""
-    if has_sessions:
-        topics = [s.get("topics_covered", []) for s in recent_sessions]
-        flat_topics = [t for sub in topics for t in sub]
-        session_info = f"Their recent study topics were: {', '.join(flat_topics[:5])}." if flat_topics else ""
+    fallback_greeting = f"Welcome back, {student_name}! Ready to study today? How can I help you?"
+    try:
+        has_sessions = len(recent_sessions) > 0
+        session_info = ""
+        if has_sessions:
+            topics = [s.get("topics_covered", []) for s in recent_sessions]
+            flat_topics = [t for sub in topics for t in sub]
+            session_info = f"Their recent study topics were: {', '.join(flat_topics[:5])}." if flat_topics else ""
 
-    system = "You are Sensei, a warm and encouraging AI study companion for students."
-    user_msg = (
-        f"Greet a student named {student_name}. "
-        f"{'They are a returning student. ' + session_info if has_sessions else 'This is their first session.'} "
-        f"Do the following in order:\n"
-        f"1. Welcome them warmly by name.\n"
-        f"2. If returning, briefly mention what they studied before and compliment their consistency.\n"
-        f"3. Give ONE short (2-sentence) motivational message.\n"
-        f"4. End with: 'How can I help you today?'\n"
-        f"Keep the total response under 80 words. Sound friendly and natural, not robotic."
-    )
-    messages = [("system", system), ("human", user_msg)]
-    response = llm.invoke(messages)
-    return response.content
+        system = "You are Sensei, a warm and encouraging AI study companion for students."
+        user_msg = (
+            f"Greet a student named {student_name}. "
+            f"{'They are a returning student. ' + session_info if has_sessions else 'This is their first session.'} "
+            f"Do the following in order:\n"
+            f"1. Welcome them warmly by name.\n"
+            f"2. If returning, briefly mention what they studied before and compliment their consistency.\n"
+            f"3. Give ONE short (2-sentence) motivational message.\n"
+            f"4. End with: 'How can I help you today?'\n"
+            f"Keep the total response under 80 words. Sound friendly and natural, not robotic."
+        )
+        messages = [("system", system), ("human", user_msg)]
+        response = llm.invoke(messages)
+        content = response.content if hasattr(response, "content") else str(response)
+        return content.strip() or fallback_greeting
+    except Exception as exc:
+        logger.warning("generate_greeting fallback used due to: %s", exc)
+        return fallback_greeting
+
 
 
 def generate_flashcard_answer(question: str, subject: str, context: str = "") -> str:
